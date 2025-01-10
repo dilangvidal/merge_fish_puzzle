@@ -1,4 +1,5 @@
-numpy
+pygame
+numpy==1.23.5
 opencv-python
 pygetwindow
 mss
