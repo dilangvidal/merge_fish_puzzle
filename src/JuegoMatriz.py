@@ -3,6 +3,88 @@ import numpy as np
 import pygame
 import sys
 
+class JuegoAIAgent:
+    def __init__(self, game):
+        self.game = game
+
+    def get_best_move(self):
+        best_move = None
+        best_heuristic = -float('inf')
+        valid_positions = self.get_valid_border_positions()
+        
+        for pos in valid_positions:
+            simulated_game = self.simulate_move(pos)
+            if simulated_game is None:
+                continue
+            
+            heuristic = self.calculate_heuristic(simulated_game)
+            if heuristic > best_heuristic:
+                best_heuristic = heuristic
+                best_move = pos
+        
+        return best_move
+
+    def get_valid_border_positions(self):
+        valid = []
+        # Bordes superiores e inferiores
+        for j in range(1, 5):
+            valid.append((0, j))
+            valid.append((5, j))
+        # Bordes laterales
+        for i in range(1, 5):
+            valid.append((i, 0))
+            valid.append((i, 5))
+        return valid
+
+    def simulate_move(self, pos):
+        # Copiar estado actual
+        matriz_copy = self.game.matriz.copy()
+        nuevo_numero = self.game.nuevo_numero
+        simulated_game = JuegoMatriz(matriz_inicial=matriz_copy, numero_disponible=nuevo_numero)
+        simulated_game.combo = self.game.combo
+        simulated_game.puntaje = self.game.puntaje
+        simulated_game.hubo_conexion_anterior = self.game.hubo_conexion_anterior
+        
+        # Aplicar movimiento
+        success, _ = simulated_game.mover_numero(pos)
+        return simulated_game if success else None
+
+    def calculate_heuristic(self, simulated_game):
+        delta_score = simulated_game.puntaje - self.game.puntaje
+        combo = simulated_game.combo
+        empty_cells = np.count_nonzero(simulated_game.matriz[1:5, 1:5] == ' ')
+        adjacent_pairs = self.count_adjacent_pairs(simulated_game.matriz)
+        
+        # Pesos ajustables
+        weights = {
+            'delta_score': 1.0,
+            'combo': 0.5,
+            'empty_cells': 0.2,
+            'adjacent_pairs': 0.3
+        }
+        
+        return (
+            delta_score * weights['delta_score'] +
+            combo * weights['combo'] +
+            empty_cells * weights['empty_cells'] +
+            adjacent_pairs * weights['adjacent_pairs']
+        )
+
+    def count_adjacent_pairs(self, matriz):
+        count = 0
+        for i in range(1, 5):
+            for j in range(1, 5):
+                current = matriz[i][j]
+                if current == ' ':
+                    continue
+                if j < 4 and matriz[i][j+1] == current:
+                    count += 1
+                if i < 4 and matriz[i+1][j] == current:
+                    count += 1
+        return count
+
+
+
 class JuegoMatriz:
     def __init__(self, matriz_inicial=None, numero_disponible=None):
         """
@@ -337,72 +419,70 @@ class JuegoMatrizGUI(JuegoMatriz):
             return (row, col)
         return None
     
-    def ejecutar(self):
+    def ejecutar(self, usar_ia=False, delay=1000):
         clock = pygame.time.Clock()
+        ai_agent = JuegoAIAgent(self) if usar_ia else None
+        last_move_time = 0
         
         while True:
+            current_time = pygame.time.get_ticks()
+            if usar_ia and current_time - last_move_time >= delay:
+                best_move = ai_agent.get_best_move()
+                if best_move:
+                    self.mover_numero(best_move)
+                    last_move_time = current_time
+            
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     pygame.quit()
                     return
-                    
-                if event.type == pygame.MOUSEBUTTONDOWN:
+                if not usar_ia and event.type == pygame.MOUSEBUTTONDOWN:
                     pos = pygame.mouse.get_pos()
                     celda = self.obtener_celda_clickeada(pos)
                     if celda:
-                        i, j = celda
-                        exito, mensaje = self.mover_numero((i, j))
+                        self.mover_numero(celda)
             
-            # Limpiar pantalla
             self.screen.fill(self.COLORS['background'])
-            
-            # Dibujar matriz
             for i in range(self.GRID_SIZE):
                 for j in range(self.GRID_SIZE):
                     valor = self.matriz[i][j]
                     color = self.COLORS.get(valor, self.COLORS['empty'])
                     self.dibujar_celda(i, j, color, valor)
-            
-            # Dibujar información
             self.dibujar_info()
-            
-            # Actualizar pantalla
             pygame.display.flip()
             clock.tick(60)
 
-def jugar(modo_grafico=False, matriz_inicial=None, numero_disponible=None):
-    """
-    Inicia el juego en modo consola o gráfico
-    Args:
-        modo_grafico: True para jugar con interfaz gráfica, False para consola
-        matriz_inicial: Matriz 6x6 opcional para inicializar el juego
-        numero_disponible: Número inicial disponible opcional
-    """
+def jugar(modo_grafico=False, matriz_inicial=None, numero_disponible=None, usar_ia=False):
     if modo_grafico:
         juego = JuegoMatrizGUI(matriz_inicial, numero_disponible)
-        juego.ejecutar()
+        juego.ejecutar(usar_ia=usar_ia)
     else:
         juego = JuegoMatriz(matriz_inicial, numero_disponible)
         while True:
             juego.mostrar_matriz()
-            entrada = input("\nIngrese posición como 'fila,columna' (o 'q' para salir): ")
-            if entrada.lower() == 'q':
-                break
-            try:
-                i, j = map(int, entrada.split(','))
-                exito, mensaje = juego.mover_numero((i, j))
+            if usar_ia:
+                ai_agent = JuegoAIAgent(juego)
+                best_move = ai_agent.get_best_move()
+                print(f"IA elige mover en: {best_move}")
+                exito, mensaje = juego.mover_numero(best_move)
                 print(mensaje)
-            except ValueError:
-                print("Entrada inválida. Use el formato 'fila,columna' (ejemplo: 0,1)")
-            except Exception as e:
-                print(f"Error: {str(e)}")
+            else:
+                entrada = input("\nIngrese posición como 'fila,columna' (o 'q' para salir): ")
+                if entrada.lower() == 'q':
+                    break
+                try:
+                    i, j = map(int, entrada.split(','))
+                    exito, mensaje = juego.mover_numero((i, j))
+                    print(mensaje)
+                except:
+                    print("Entrada inválida")
 
 if __name__ == "__main__":
     # Para jugar en modo consola:
     # jugar(modo_grafico=False)
     
     # Para jugar en modo gráfico:
-    jugar(modo_grafico=True)
+    jugar(modo_grafico=True, usar_ia=True)
     
     # También puedes usar una matriz personalizada:
     """

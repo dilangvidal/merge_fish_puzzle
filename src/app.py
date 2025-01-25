@@ -7,7 +7,7 @@ import pyautogui  # Importar pyautogui
 from ultralytics import YOLO
 from threading import Thread
 from queue import Queue
-# from MergeFishPuzzle import MergeFishPuzzle
+from JuegoMatriz import JuegoMatriz, JuegoAIAgent
 
 # Configuración del modelo YOLO
 MODEL_PATH = "../yolov11_pretrained_model/pretrained_model/weights/best.pt"
@@ -22,7 +22,7 @@ DISPLAY_FPS = True
 MAX_QUEUE_SIZE = 3
 GRID_SIZE = (6, 6)  # Matriz fija de 6x6
 BORDER_SCALE = 2  # Factor de escala para las casillas del borde
-VERTICAL_OFFSET = -5  # Desplazamiento vertical de la matriz (positivo = abajo, negativo = arriba)
+VERTICAL_OFFSET = 15  # Desplazamiento vertical de la matriz (positivo = abajo, negativo = arriba)
 
 class FrameProcessor:
     def __init__(self, grid_size=GRID_SIZE, vertical_offset=VERTICAL_OFFSET):
@@ -349,27 +349,78 @@ def main():
                 print("\nMatriz de detección:")
                 print(f"Posición vertical actual: {processor.vertical_offset}")
                  
-                # next_number = processor.next_piece
-                # if(next_number):
-                #     next_number = next_number[-1]
-                # print(next_number) 
-                # board = processor.generate_integer_matrix(processor.detected_coordinates)
-                # if (next_number):
-                #     print('\n')
-                #     print(board)
-                #     print('\n')
-                    # game = MergeFishPuzzle(board)
-                    # best_move = game.find_best_move()
-                    # from_row, from_col, to_row, to_col, score = best_move
-                    # print(best_move)
-                    # coord = processor.get_coordinates_by_position(processor.detected_coordinates, (from_row, from_col))
-                    # print('coordenadas: ', coord)
-                    # if (coord):
-                    #     # Coordenadas
-                    #     x1, y1, x2, y2 = coord
-                    #     if perform_click(window, x1, y1, x2, y2):
-                    #         print(f"Clic realizado en las coordenadas: ({(x1+x2)//2}, {(y1+y2)//2})")
-
+                next_number = processor.next_piece
+                if(next_number):
+                    next_number = next_number[-1]
+                board = processor.generate_integer_matrix(processor.detected_coordinates)
+                print(next_number) 
+                print(board)
+                
+                '''
+                    Resuelve:
+                    
+                    next number = 3
+                    board = [
+                        [0, 3, 1, 1, 3, 0], 
+                        [3, 0, 0, 0, 0, 2], 
+                        [3, 0, 0, 0, 0, 3], 
+                        [2, 0, 0, 0, 0, 3], 
+                        [3, 0, 0, 0, 0, 2], 
+                        [0, 1, 1, 2, 2, 0]
+                    ]
+                    
+                    1. Se le envia los datos anteriores a la clase JuegoAIAgent para realice el mejor movimiento.
+                    2. Se requiere obtener la cordenada en fila y columna del mejor movimiento.
+                    3. Se le pasa como argumento a get_coordiantes_by_position.
+                    4. Una vez obtenido las cordenadas se le envía como argumento a la función  perform_click para que haga click a la pantalla.
+                '''
+                
+                next_number = processor.next_piece
+                if next_number:
+                    next_number = next_number[-1]
+                board = processor.generate_integer_matrix(processor.detected_coordinates)
+                print(next_number) 
+                print(board)
+                
+                # 1. Convertir datos al formato de JuegoMatriz
+                try:
+                    # Crear matriz numpy reemplazando 0s con espacios
+                    matriz_np = np.array(board, dtype=str)
+                    matriz_np[matriz_np == '0'] = ' '
+                    
+                    # Crear instancia del juego
+                    juego_actual = JuegoMatriz(
+                        matriz_inicial=matriz_np,
+                        numero_disponible=int(next_number) if next_number else 1
+                    )
+                    
+                    # 2. Obtener mejor movimiento de la IA
+                    ai_agent = JuegoAIAgent(juego_actual)
+                    best_move = ai_agent.get_best_move()
+                    
+                    if best_move:
+                        print(f"IA selecciona mover en posición: {best_move}")
+                        
+                        # 3. Obtener coordenadas del movimiento
+                        coords = processor.get_coordinates_by_position(
+                            processor.detected_coordinates, 
+                            best_move
+                        )
+                        
+                        # 4. Realizar clic si hay coordenadas válidas
+                        if coords:
+                            x1, y1, x2, y2 = coords
+                            perform_click(window, x1, y1, x2, y2)
+                        else:
+                            print("¡Posición no detectable! Ajuste la vista.")
+                    else:
+                        print("IA no encontró movimientos válidos.")
+                        
+                except Exception as e:
+                    print(f"Error en IA: {str(e)}")
+                
+                print("\n")
+                
                 print("\n")
                 print("\nControles:")
                 print("Q: Salir")
