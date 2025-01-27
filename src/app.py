@@ -1,9 +1,7 @@
 import cv2
 import numpy as np
-import pygetwindow as gw
-import mss
 import time
-import pyautogui
+import uiautomator2 as u2
 from ultralytics import YOLO
 from threading import Thread
 from queue import Queue
@@ -11,22 +9,60 @@ from JuegoMatriz import JuegoMatriz, JuegoAIAgent
 
 # Configuración del modelo YOLO
 MODEL_PATH = "../yolov11_pretrained_model/pretrained_model/weights/best.pt"
-WINDOW_TITLE = "SM A356E"
 
-# Configuración de PyAutoGUI para mayor seguridad
-pyautogui.FAILSAFE = True
-pyautogui.PAUSE = 0.01
-
-# Configuración de rendimiento
+# Configuración general
 DISPLAY_FPS = False
-SHOW_WINDOW = False  # Control para mostrar/ocultar ventana
+SHOW_WINDOW = False
 MAX_QUEUE_SIZE = 3
 GRID_SIZE = (6, 6)
 BORDER_SCALE = 2
-VERTICAL_OFFSET = 35
+VERTICAL_OFFSET = 73
+
+class GameController:
+    def __init__(self):
+        self.device = u2.connect()
+        # Obtener dimensiones reales del dispositivo
+        self.device_info = self.device.info
+        self.device_width = self.device_info['displayWidth']
+        self.device_height = self.device_info['displayHeight']
+        # print(f"Dimensiones del dispositivo: {self.device_width}x{self.device_height}")
+        
+    def perform_click(self, x, y, image_width, image_height):
+        try:
+            device_x = int((x / image_width) * self.device_width)
+            device_y = int((y / image_height) * self.device_height)
+        
+            # print(f"Coordenadas originales: {x}, {y}")
+            # print(f"Dimensiones de imagen: {image_width}x{image_height}")
+            # print(f"Dimensiones de dispositivo: {self.device_width}x{self.device_height}")
+            # print(f"Coordenadas convertidas: {device_x}, {device_y}")
+        
+            self.device.click(device_x, device_y)
+            # time.sleep(1)  # Pequeña pausa después del click
+            return True
+        except Exception as e:
+            print(f"Error ejecutando click: {e}")
+            return False
+        
+    def get_screen(self):
+        """Captura la pantalla del dispositivo con tamaño reducido"""
+        try:
+            # Especificar el tamaño deseado
+            screen = self.device.screenshot(format='opencv')
+            if screen is not None:
+                # Reducir el tamaño al 50%
+                scale_percent = 50
+                width = int(screen.shape[1] * scale_percent / 100)
+                height = int(screen.shape[0] * scale_percent / 100)
+                dim = (width, height)
+                return cv2.resize(screen, dim, interpolation = cv2.INTER_AREA)
+            return None
+        except Exception as e:
+            print(f"Error capturando pantalla: {e}")
+            return None
 
 class FrameProcessor:
-    def __init__(self, monitor, grid_size=GRID_SIZE, vertical_offset=VERTICAL_OFFSET):
+    def __init__(self, game_controller, grid_size=GRID_SIZE, vertical_offset=VERTICAL_OFFSET):
         self.model = YOLO(MODEL_PATH)
         self.frame_queue = Queue(maxsize=MAX_QUEUE_SIZE)
         self.result_queue = Queue(maxsize=MAX_QUEUE_SIZE)
@@ -40,8 +76,7 @@ class FrameProcessor:
         self.border_cell_size = None
         self.grid_origin = None
         self.next_piece = None
-        self.monitor = monitor
-        self.sct = mss.mss()
+        self.game_controller = game_controller
         self.process_thread = Thread(target=self._process_frames)
         self.process_thread.daemon = True
         self.process_thread.start()
@@ -236,14 +271,8 @@ class FrameProcessor:
                 except Exception as e:
                     print(f"Error en predicción YOLO: {e}")
     
-    def capture_window(self):
-        try:
-            screenshot = self.sct.grab(self.monitor)
-            frame = np.asarray(screenshot)
-            return cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-        except Exception as e:
-            print(f"Error capturando ventana: {e}")
-            return None
+    def capture_frame(self):
+        return self.game_controller.get_screen()
     
     def stop(self):
         self.running = False
@@ -268,88 +297,68 @@ class FrameProcessor:
                 return detection['coordinates']
         return None
 
-def perform_click(window, x1, y1, x2, y2):
+def execute_click_logic(current_board, current_next, processor, game_controller, frame_shape):
     try:
-        center_x = (x1 + x2) // 2
-        center_y = (y1 + y2) // 2
+        matriz_np = np.array(current_board, dtype=str)
+        matriz_np[matriz_np == '0'] = ' '
         
-        screen_x = window.left + center_x
-        screen_y = window.top + center_y
+        juego = JuegoMatriz(
+            matriz_inicial=matriz_np,
+            numero_disponible=int(current_next) if current_next else 1
+        )
         
-        pyautogui.moveTo(screen_x, screen_y, duration=0.01)
-        pyautogui.click()
+        mejor_movimiento = JuegoAIAgent(juego).get_best_move()
         
-        # time.sleep(0.1)
-        
-        return True
-    except Exception as e:
-        print(f"Error al realizar el clic: {e}")
-        return False
-    
-def main():
-    try:
-        window = gw.getWindowsWithTitle(WINDOW_TITLE)[0]
-        monitor = {
-            "top": window.top,
-            "left": window.left,
-            "width": window.width,
-            "height": window.height
-        }
-    except IndexError:
-        print(f"Ventana '{WINDOW_TITLE}' no encontrada.")
-        return
-
-    processor = FrameProcessor(monitor=monitor, grid_size=GRID_SIZE, vertical_offset=VERTICAL_OFFSET)
-    frame_times = []
-    last_capture_time = 0
-    min_capture_interval = 1 / 60
-
-    prev_board = None
-    prev_next = None
-    last_click_state = None
-    last_click_time = 0
-    retry_pending = False
-
-    def execute_click_logic(current_board, current_next):
-        nonlocal last_click_state, last_click_time
-        try:
-            matriz_np = np.array(current_board, dtype=str)
-            matriz_np[matriz_np == '0'] = ' '
-            
-            juego_actual = JuegoMatriz(
-                matriz_inicial=matriz_np,
-                numero_disponible=int(current_next) if current_next else 1
+        if mejor_movimiento:
+            coordenadas = processor.get_coordinates_by_position(
+                processor.detected_coordinates,
+                mejor_movimiento
             )
             
-            ai_agent = JuegoAIAgent(juego_actual)
-            best_move = ai_agent.get_best_move()
-            
-            if best_move:
-                coords = processor.get_coordinates_by_position(
-                    processor.detected_coordinates, 
-                    best_move
+            if coordenadas:
+                x1, y1, x2, y2 = coordenadas
+                center_x = (x1 + x2) // 2
+                center_y = (y1 + y2) // 2
+                
+                return game_controller.perform_click(
+                    center_x, 
+                    center_y, 
+                    frame_shape[1],  # width
+                    frame_shape[0]   # height
                 )
-                if coords:
-                    x1, y1, x2, y2 = coords
-                    if perform_click(window, x1, y1, x2, y2):
-                        last_click_state = (current_board, current_next)
-                        last_click_time = time.time()
-                        return True
-        except Exception as e:
-            print(f"Error en IA: {str(e)}")
-        return False
+                
+    except Exception as e:
+        print(f"Error en lógica de click: {str(e)}")
+    
+    return False
 
+def main():
     try:
+        # Inicializar el controlador del juego y el procesador
+        game_controller = GameController()
+        processor = FrameProcessor(game_controller=game_controller)
+        
+        # Configuración de FPS y captura
+        frame_times = []
+        last_capture_time = 0
+        min_capture_interval = 1 / 60
+
+        # Variables de estado
+        prev_board = None
+        prev_next = None
+
         while True:
             current_time = time.time()
             
+            # Captura del frame
             if current_time - last_capture_time >= min_capture_interval:
                 if not processor.frame_queue.full():
-                    frame = processor.capture_window()
+                    frame = processor.capture_frame()
                     if frame is not None:
                         processor.frame_queue.put(frame)
                         last_capture_time = current_time
             
+            # Procesamiento del frame
             if not processor.result_queue.empty():
                 start_time = time.time()
                 clean_frame, results = processor.result_queue.get()
@@ -360,32 +369,26 @@ def main():
                 current_board = processor.generate_integer_matrix(processor.detected_coordinates)
                 
                 if current_board is not None and current_next is not None:
+                    # Estado inicial
                     if prev_board is None:
-                        print("Estado inicial detectado:")
-                        print(f"Next: {current_next}")
-                        print("Board:", current_board)
-                        if execute_click_logic(current_board, current_next):
+                        # print("Estado inicial detectado:")
+                        # print(f"Next: {current_next}")
+                        # print("Board:", current_board)
+                        if execute_click_logic(current_board, current_next, processor, game_controller, clean_frame.shape):
                             prev_board = current_board
                             prev_next = current_next
                     
+                    # Cambio de estado detectado
                     elif (current_board != prev_board) or (current_next != prev_next):
-                        print("\nCambio de estado detectado:")
-                        print(f"Next anterior: {prev_next} -> Nuevo: {current_next}")
-                        print("Board anterior:", prev_board)
-                        print("Board nuevo:", current_board)
-                        if execute_click_logic(current_board, current_next):
+                        # print("\nCambio de estado detectado:")
+                        # print(f"Next anterior: {prev_next} -> Nuevo: {current_next}")
+                        # print("Board anterior:", prev_board)
+                        # print("Board nuevo:", current_board)
+                        if execute_click_logic(current_board, current_next, processor, game_controller, clean_frame.shape):
                             prev_board = current_board
                             prev_next = current_next
-                            retry_pending = False
-                    
-                    else:
-                        if (current_time - last_click_time) >= 2:
-                            if not retry_pending:
-                                print("\nReintentando acción...")
-                                retry_pending = True
-                            if execute_click_logic(current_board, current_next):
-                                retry_pending = False
 
+                # Mostrar FPS si está activado
                 if DISPLAY_FPS:
                     frame_time = time.time() - start_time
                     frame_times.append(frame_time)
@@ -396,8 +399,14 @@ def main():
                               (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
                 
                 if SHOW_WINDOW:
-                    cv2.imshow("Detección en Tiempo Real con Cuadrícula", processed_frame)
+                    scale_percent = 50  # porcentaje del tamaño original
+                    width = int(processed_frame.shape[1] * scale_percent / 100)
+                    height = int(processed_frame.shape[0] * scale_percent / 100)
+                    dim = (width, height)
+                    resized_frame = cv2.resize(processed_frame, dim, interpolation = cv2.INTER_AREA)
+                    cv2.imshow("Detección en Tiempo Real", resized_frame)
             
+            # Control de teclas
             key = cv2.waitKey(1) & 0xFF
             if key == ord('q'):
                 break

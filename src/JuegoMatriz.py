@@ -6,11 +6,36 @@ import sys
 class JuegoAIAgent:
     def __init__(self, game):
         self.game = game
+        self.base_valid_positions = self.generate_base_valid_positions()
+
+    def generate_base_valid_positions(self):
+        valid = []
+    
+        # Verificar columnas para bordes superior e inferior
+        for j in range(1, 5):
+            # Usar dirección hacia abajo (desde borde superior) para verificar columna
+            if not self.game.verificar_fila_columna_llena((0, j), (1, 0)):
+                valid.extend([(0, j), (5, j)])  # Añade ambos extremos de la columna
+    
+        # Verificar filas para bordes laterales
+        for i in range(1, 5):
+            # Usar dirección hacia derecha (desde borde izquierdo) para verificar fila
+            if not self.game.verificar_fila_columna_llena((i, 0), (0, 1)):
+                valid.extend([(i, 0), (i, 5)])  # Añade ambos extremos de la fila
+    
+        return valid
+    
+    def get_valid_border_positions(self):
+        # La lista base ya está pre-filtrada
+        return [pos for pos in self.base_valid_positions if self.game.obtener_direccion_movimiento(pos) is not None]
 
     def get_best_move(self):
+        valid_positions = self.get_valid_border_positions()
+        if not valid_positions:
+            return None  # No hay movimientos válidos
+
         best_move = None
         best_heuristic = -float('inf')
-        valid_positions = self.get_valid_border_positions()
         
         for pos in valid_positions:
             simulated_game = self.simulate_move(pos)
@@ -18,26 +43,20 @@ class JuegoAIAgent:
                 continue
             
             heuristic = self.calculate_heuristic(simulated_game)
+            
             if heuristic > best_heuristic:
                 best_heuristic = heuristic
                 best_move = pos
         
         return best_move
 
-    def get_valid_border_positions(self):
-        valid = []
-        # Bordes superiores e inferiores
-        for j in range(1, 5):
-            valid.append((0, j))
-            valid.append((5, j))
-        # Bordes laterales
-        for i in range(1, 5):
-            valid.append((i, 0))
-            valid.append((i, 5))
-        return valid
-
     def simulate_move(self, pos):
-        # Copiar estado actual
+        # Verificar nuevamente si la posición es válida antes de simular
+        dir_mov = self.game.obtener_direccion_movimiento(pos)
+        if not dir_mov or self.game.verificar_fila_columna_llena(pos, dir_mov):
+            return None
+
+        # Resto del código de simulación igual...
         matriz_copy = self.game.matriz.copy()
         nuevo_numero = self.game.nuevo_numero
         simulated_game = JuegoMatriz(matriz_inicial=matriz_copy, numero_disponible=nuevo_numero)
@@ -45,45 +64,83 @@ class JuegoAIAgent:
         simulated_game.puntaje = self.game.puntaje
         simulated_game.hubo_conexion_anterior = self.game.hubo_conexion_anterior
         
-        # Aplicar movimiento
         success, _ = simulated_game.mover_numero(pos)
         return simulated_game if success else None
+
 
     def calculate_heuristic(self, simulated_game):
         delta_score = simulated_game.puntaje - self.game.puntaje
         combo = simulated_game.combo
         empty_cells = np.count_nonzero(simulated_game.matriz[1:5, 1:5] == ' ')
-        adjacent_pairs = self.count_adjacent_pairs(simulated_game.matriz)
         
-        # Pesos ajustables
+        potential_groups = self.count_potential_groups(simulated_game.matriz)
+        combo_potential = self.calculate_combo_potential(simulated_game)
+        highest_number = self.get_highest_number(simulated_game.matriz)
+        
         weights = {
-            'delta_score': 1.0,
-            'combo': 0.5,
-            'empty_cells': 0.2,
-            'adjacent_pairs': 0.3
+            'delta_score': 2.0,
+            'combo': 3.0,
+            'empty_cells': 0.7,
+            'potential_groups': 1.2,
+            'combo_potential': 0.8,
+            'highest_number': 0.5
         }
         
         return (
             delta_score * weights['delta_score'] +
             combo * weights['combo'] +
             empty_cells * weights['empty_cells'] +
-            adjacent_pairs * weights['adjacent_pairs']
+            potential_groups * weights['potential_groups'] +
+            combo_potential * weights['combo_potential'] +
+            highest_number * weights['highest_number']
         )
 
-    def count_adjacent_pairs(self, matriz):
+    def count_potential_groups(self, matriz):
+        internal = matriz[1:5, 1:5]
         count = 0
-        for i in range(1, 5):
-            for j in range(1, 5):
-                current = matriz[i][j]
-                if current == ' ':
+        
+        for i in range(4):
+            for j in range(4):
+                if internal[i][j] == ' ':
                     continue
-                if j < 4 and matriz[i][j+1] == current:
+                current = internal[i][j]
+                # Verificar derecha y abajo para evitar duplicados
+                if j < 3 and current == internal[i][j+1]:
                     count += 1
-                if i < 4 and matriz[i+1][j] == current:
+                if i < 3 and current == internal[i+1][j]:
                     count += 1
         return count
 
+    def calculate_combo_potential(self, simulated_game):
+        if simulated_game.hubo_conexion_anterior:
+            return 2.0
+        else:
+            return -1.0 if simulated_game.combo > 1 else 0
 
+    def get_highest_number(self, matriz):
+        internal = matriz[1:5, 1:5]
+        numbers = [int(x) for x in internal.flatten() if x != ' ']
+        return max(numbers) if numbers else 0
+
+    def has_high_number_near(self, matriz, pos):
+        i, j = pos
+        dir_mov = self.game.obtener_direccion_movimiento(pos)
+        if not dir_mov:
+            return False
+            
+        di, dj = dir_mov
+        target_i = i + di
+        target_j = j + dj
+        
+        # Verificar 3 celdas en la dirección del movimiento
+        for _ in range(3):
+            if 1 <= target_i <= 4 and 1 <= target_j <= 4:
+                if matriz[target_i][target_j] in ['5', '6']:
+                    return True
+            target_i += di
+            target_j += dj
+            
+        return False
 
 class JuegoMatriz:
     def __init__(self, matriz_inicial=None, numero_disponible=None):
@@ -152,14 +209,12 @@ class JuegoMatriz:
     def verificar_fila_columna_llena(self, pos, dir_mov):
         i, j = pos
         di, dj = dir_mov
-        # Si el movimiento es vertical
-        if di != 0:
-            # Verificar si hay espacio en la columna
-            return ' ' not in self.matriz[1:5, j]
-        # Si el movimiento es horizontal
-        else:
-            # Verificar si hay espacio en la fila
-            return ' ' not in self.matriz[i, 1:5]
+        if di != 0:  # Movimiento vertical (columnas)
+            # Verificar solo las celdas internas (1-4) en la columna j
+            return all(cell != ' ' for cell in self.matriz[1:5, j])
+        else:  # Movimiento horizontal (filas)
+            # Verificar solo las celdas internas (1-4) en la fila i
+            return all(cell != ' ' for cell in self.matriz[i, 1:5])
 
     def encontrar_primera_posicion_vacia(self, i, j, dir_mov):
         di, dj = dir_mov
@@ -484,15 +539,3 @@ if __name__ == "__main__":
     # Para jugar en modo gráfico:
     jugar(modo_grafico=True, usar_ia=True)
     
-    # También puedes usar una matriz personalizada:
-    """
-    matriz_ejemplo = np.array([
-        [' ', '1', '2', '3', '1', ' '],
-        ['2', '1', '2', '3', '1', '3'],
-        ['1', ' ', ' ', ' ', ' ', '2'],
-        ['3', ' ', ' ', ' ', ' ', '1'],
-        ['2', ' ', ' ', ' ', ' ', '3'],
-        [' ', '3', '1', '2', '1', ' ']
-    ])
-    jugar(modo_grafico=True, matriz_inicial=matriz_ejemplo, numero_disponible=4)
-    """
